@@ -1,3 +1,6 @@
+// The Cartographer's Lantern — hand-in program (Node 22, standard library only).
+// A seeded fog-of-war maze where the parchment map inks itself as you walk:
+// gather 3 fallen stars, mind your lantern oil, and reach the golden gate.
 // A working best-game-01 entry (Node 22, standard library only): the game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
