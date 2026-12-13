@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Cartographer's Lantern — a maze that draws itself</title>
+<style>
+*{box-sizing:border-box;margin:0}body{background:#0b1026;color:#f3e9d2;font-family:Georgia,'Times New Roman',serif;min-height:100vh;background-image:radial-gradient(900px 500px at 20% -10%,#2a3566,transparent),radial-gradient(700px 400px at 90% 110%,#3a2a55,transparent)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 26px 6px}
+h1{font-size:30px;letter-spacing:.5px}h1 span{color:#ffc95e}
+.sub{opacity:.75;font-style:italic;font-size:14px}
+#hud{display:flex;gap:10px}
+.pill{background:#171e3d;border:1px solid #3c4780;border-radius:999px;padding:6px 14px;font-size:15px}
+.pill b{color:#ffc95e}
+main{display:flex;gap:18px;justify-content:center;padding:10px 20px 18px;flex-wrap:wrap}
+#wrap{position:relative}
+canvas#game{background:#101736;border:2px solid #46539a;border-radius:14px;box-shadow:0 18px 50px #0009}
+aside{width:270px;display:flex;flex-direction:column;gap:12px}
+.card{background:#141b3a;border:1px solid #39467f;border-radius:14px;padding:14px 16px}
+.card h2{font-size:16px;color:#ffc95e;margin-bottom:8px;letter-spacing:1px;text-transform:uppercase}
+.card p{font-size:14px;line-height:1.55;opacity:.92}
+canvas#map{width:100%;background:#0d1330;border-radius:8px}
+button{background:#ffc95e;color:#241a05;border:0;border-radius:10px;padding:10px 16px;font:700 15px Georgia;cursor:pointer}
+button.ghost{background:#232c57;color:#f3e9d2;border:1px solid #46539a}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+#msg{min-height:44px;font-style:italic;color:#ffe3a3}
+.keys{font-size:13px;opacity:.8;line-height:1.7}
+kbd{background:#232c57;border:1px solid #46539a;border-bottom-width:3px;border-radius:5px;padding:0 6px;font-family:inherit}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0b1026cc;border-radius:14px;text-align:center}
+#overlay .box{max-width:520px;padding:30px}
+#overlay h2{font-size:40px;margin-bottom:12px}#overlay p{line-height:1.6;margin-bottom:18px}
+.hidden{display:none!important}
+footer{text-align:center;opacity:.55;font-size:13px;padding-bottom:14px}
+</style></head><body>
+<header><div><h1>🗺️ The Cartographer's <span>Lantern</span></h1>
+<div class="sub">Every step you take inks the map. Find the golden gate before your lantern oil runs dry.</div></div>
+<div id="hud">
+<div class="pill">⏱ <b id="time">0:00</b></div><div class="pill">👣 <b id="steps">0</b></div>
+<div class="pill">⭐ <b id="stars">0/3</b></div><div class="pill">🪔 <b id="oil">100</b></div>
+<div class="pill">Level <b id="level">1</b></div></div></header>
+<main>
+<div id="wrap"><canvas id="game" width="780" height="540"></canvas>
+<div id="overlay"><div class="box"><h2 id="ovTitle">The Cartographer's Lantern</h2>
+<p id="ovText">You are the last mapmaker of a drowned kingdom. The maze is dark, but your lantern remembers everywhere you have been — the parchment map at right fills in as you walk. Gather 3 fallen stars, then reach the golden gate. Oil burns as you move; starlight refills it.</p>
+<button id="ovBtn">Light the lantern</button></div></div></div>
+<aside>
+<div class="card"><h2>Parchment map</h2><canvas id="map" width="238" height="168"></canvas>
+<p id="msg">The ink is dry. Begin.</p></div>
+<div class="card"><h2>Expedition</h2><div class="row">
+<button id="newBtn">New maze</button><button class="ghost" id="hintBtn">Hint (−10 oil)</button>
+<button class="ghost" id="soundBtn">Sound: on</button></div>
+<p class="keys"><kbd>W A S D</kbd> / <kbd>←↑↓→</kbd> move · click a lit tile to walk there<br>
+<kbd>H</kbd> hint · <kbd>R</kbd> restart · <kbd>M</kbd> mute</p></div>
+<div class="card"><h2>Field notes</h2><p id="notes">Stars are optional, but each one is worth 250 points and a flask of oil. The gate only opens for a mapmaker carrying all three — no, truly: try it.</p></div>
+</aside></main>
+<footer>An original maze game · seeded mazes, fog of war, a map that fills as you go · no network, just parchment and lamplight</footer>
+<script>
+"use strict";
+const W=31,H=21,T=25.16,OX=0,OY=6;
+const cv=document.getElementById('game'),ctx=cv.getContext('2d');
+const map=document.getElementById('map'),mctx=map.getContext('2d');
+const $=id=>document.getElementById(id);
+let seed=(Date.now()%100000),level=1,grid=[],px=1,py=1,ex=W-2,ey=H-2,stars=[],seen=new Set(),trail=[];
+let steps=0,oil=100,t0=0,elapsed=0,playing=false,over=false,hintPath=[],sound=true,score=0;
+function rng(s){return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296}}
+function gen(s){
+  const r=rng(s);grid=Array.from({length:H},()=>Array(W).fill(1));
+  const stack=[[1,1]];grid[1][1]=0;
+  while(stack.length){const[x,y]=stack[stack.length-1];
+    const nb=[[x+2,y],[x-2,y],[x,y+2],[x,y-2]].filter(([a,b])=>a>0&&b>0&&a<W-1&&b<H-1&&grid[b][a]===1);
+    if(!nb.length){stack.pop();continue}
+    const[a,b]=nb[(r()*nb.length)|0];grid[(y+b)/2][(x+a)/2]=0;grid[b][a]=0;stack.push([a,b]);}
+  // knock out extra walls for loops
+  for(let i=0;i<26;i++){const x=1+((r()*(W-2))|0),y=1+((r()*(H-2))|0);if(grid[y][x]===1&&((grid[y][x-1]===0&&grid[y][x+1]===0)||(grid[y-1][x]===0&&grid[y+1][x]===0)))grid[y][x]=0;}
+  px=1;py=1;ex=W-2;ey=H-2;grid[ey][ex]=0;
+  const far=[];for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++)if(grid[y][x]===0&&Math.abs(x-px)+Math.abs(y-py)>18)far.push([x,y]);
+  stars=[];while(stars.length<3&&far.length){const i=(r()*far.length)|0;const p=far.splice(i,1)[0];
+    if(stars.every(q=>Math.abs(q[0]-p[0])+Math.abs(q[1]-p[1])>7))stars.push({x:p[0],y:p[1],got:false});}
+  seen=new Set();trail=[[px,py]];steps=0;oil=100;elapsed=0;t0=performance.now();hintPath=[];over=false;
+  reveal();draw();hud();
+}
+function reveal(){for(let y=py-4;y<=py+4;y++)for(let x=px-4;x<=px+4;x++)
+  if(x>=0&&y>=0&&x<W&&y<H&&Math.hypot(x-px,y-py)<=4.2)seen.add(x+','+y);}
+function beep(f,d=.09,type='sine',g=.05){if(!sound)return;try{const a=beep.c||(beep.c=new(window.AudioContext||window.webkitAudioContext)());
+  const o=a.createOscillator(),v=a.createGain();o.type=type;o.frequency.value=f;v.gain.value=g;o.connect(v);v.connect(a.destination);o.start();v.gain.exponentialRampToValueAtTime(.0001,a.currentTime+d);o.stop(a.currentTime+d);}catch(e){}}
+function msg(t){$('msg').textContent=t}
+function hud(){$('steps').textContent=steps;$('oil').textContent=Math.max(0,Math.round(oil));
+  $('stars').textContent=stars.filter(s=>s.got).length+'/3';$('level').textContent=level;
+  const s=Math.floor(elapsed/1000);$('time').textContent=(s/60|0)+':'+String(s%60).padStart(2,'0');}
+function move(dx,dy){if(!playing||over)return;const x=px+dx,y=py+dy;
+  if(x<0||y<0||x>=W||y>=H||grid[y][x]===1){beep(120,.06,'square',.02);return}
+  px=x;py=y;steps++;oil-=.55;trail.push([x,y]);reveal();hintPath=[];
+  const st=stars.find(s=>!s.got&&s.x===x&&s.y===y);
+  if(st){st.got=true;oil=Math.min(130,oil+35);score+=250;beep(880,.18);setTimeout(()=>beep(1320,.22),90);
+    msg('A fallen star! +250 points, and your lantern drinks its light (+35 oil).');}
+  if(x===ex&&y===ey){if(stars.every(s=>s.got))return win();
+    msg('The golden gate is sealed. It wants all 3 stars — '+(3-stars.filter(s=>s.got).length)+' still missing.');beep(220,.15,'triangle',.05);}
+  if(oil<=0)return lose();
+  draw();hud();}
+function win(){over=true;const secs=Math.floor(elapsed/1000);score+=Math.max(0,1000-secs*3-steps)+Math.round(oil)*2;
+  beep(660,.2);setTimeout(()=>beep(880,.2),140);setTimeout(()=>beep(1180,.35),300);
+  show('The map is complete ✦','Level '+level+' charted in '+$('time').textContent+' with '+steps+' steps and '+Math.round(oil)+' oil to spare.<br><b>Score: '+score+'</b><br>The next maze is larger in spirit, if not in tiles.','Chart level '+(level+1));
+  $('ovBtn').onclick=()=>{level++;seed+=7919;hide();gen(seed);playing=true;};}
+function lose(){over=true;beep(160,.4,'sawtooth',.04);
+  show('The lantern gutters out','Darkness takes the corridor, and the half-drawn map with it. You charted '+seen.size+' tiles in '+steps+' steps.<br><b>Score: '+score+'</b>','Relight and retry');
+  $('ovBtn').onclick=()=>{hide();gen(seed);playing=true;};}
+function show(t,html,btn){$('ovTitle').textContent=t;$('ovText').innerHTML=html;$('ovBtn').textContent=btn;$('overlay').classList.remove('hidden');}
+function hide(){$('overlay').classList.add('hidden')}
+function bfs(sx,sy,tx,ty){const q=[[sx,sy]],prev=new Map([[sx+','+sy,null]]);
+  while(q.length){const[x,y]=q.shift();if(x===tx&&y===ty){const p=[];let k=x+','+y;while(k){p.push(k.split(',').map(Number));k=prev.get(k)}return p.reverse()}
+    for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const a=x+dx,b=y+dy,k=a+','+b;
+      if(a>=0&&b>=0&&a<W&&b<H&&grid[b][a]===0&&!prev.has(k)){prev.set(k,x+','+y);q.push([a,b])}}}return[]}
+function hint(){if(!playing||over)return;const t=stars.find(s=>!s.got)||{x:ex,y:ey};
+  hintPath=bfs(px,py,t.x,t.y).slice(1,14);oil-=10;beep(520,.12,'triangle');
+  msg('A thread of lamplight points toward '+(stars.some(s=>!s.got)?'the nearest star':'the golden gate')+'. (−10 oil)');
+  if(oil<=0)return lose();draw();hud();}
+function draw(){
+  ctx.fillStyle='#0d1330';ctx.fillRect(0,0,780,540);
+  const tw=780/W,th=540/H;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const seenTile=seen.has(x+','+y),d=Math.hypot(x-px,y-py);
+    if(!seenTile){ctx.fillStyle='#0a0f28';ctx.fillRect(x*tw,y*th,tw,th);continue}
+    const lit=Math.max(.25,1-d/5);
+    if(grid[y][x]===1){ctx.fillStyle=`rgb(${52*lit+14},${62*lit+16},${120*lit+30})`;
+      ctx.fillRect(x*tw+1,y*th+1,tw-2,th-2);
+      ctx.fillStyle=`rgba(255,201,94,${.14*lit})`;ctx.fillRect(x*tw+1,y*th+1,tw-2,3);}
+    else{ctx.fillStyle=`rgb(${232*lit+20},${214*lit+18},${170*lit+14})`;
+      ctx.fillRect(x*tw,y*th,tw,th);
+      ctx.strokeStyle='rgba(120,90,40,.18)';ctx.strokeRect(x*tw+.5,y*th+.5,tw-1,th-1);}
+  }
+  // trail ink
+  ctx.strokeStyle='rgba(90,60,160,.55)';ctx.lineWidth=3;ctx.beginPath();
+  trail.forEach(([x,y],i)=>{const cx=(x+.5)*tw,cy=(y+.5)*th;i?ctx.lineTo(cx,cy):ctx.moveTo(cx,cy)});ctx.stroke();
+  // hint thread
+  if(hintPath.length){ctx.strokeStyle='#ffc95e';ctx.lineWidth=3;ctx.setLineDash([6,5]);ctx.beginPath();
+    ctx.moveTo((px+.5)*tw,(py+.5)*th);hintPath.forEach(([x,y])=>ctx.lineTo((x+.5)*tw,(y+.5)*th));ctx.stroke();ctx.setLineDash([]);}
+  // stars
+  for(const s of stars){if(s.got||!seen.has(s.x+','+s.y))continue;
+    const cx=(s.x+.5)*tw,cy=(s.y+.5)*th;ctx.save();ctx.translate(cx,cy);ctx.rotate(performance.now()/900);
+    ctx.fillStyle='#ffb703';ctx.shadowColor='#ffc95e';ctx.shadowBlur=14;ctx.beginPath();
+    for(let i=0;i<10;i++){const r=i%2?4.5:10,a=i*Math.PI/5-Math.PI/2;ctx[i?'lineTo':'moveTo'](Math.cos(a)*r,Math.sin(a)*r)}
+    ctx.closePath();ctx.fill();ctx.restore();}
+  // golden gate
+  if(seen.has(ex+','+ey)||stars.every(s=>s.got)){const gx=ex*tw,gy=ey*th;
+    ctx.fillStyle='#8a5a12';ctx.fillRect(gx+3,gy+2,tw-6,th-2);
+    ctx.fillStyle=stars.every(s=>s.got)?'#ffc95e':'#c98f2e';ctx.shadowColor='#ffc95e';ctx.shadowBlur=stars.every(s=>s.got)?18:6;
+    ctx.fillRect(gx+6,gy+5,tw-12,th-8);ctx.shadowBlur=0;
+    ctx.fillStyle='#5b3a08';ctx.font='bold 13px Georgia';ctx.textAlign='center';ctx.fillText('✦',gx+tw/2,gy+th/2+5);}
+  // player with lantern glow
+  const cx=(px+.5)*tw,cy=(py+.5)*th;
+  const g=ctx.createRadialGradient(cx,cy,4,cx,cy,95);
+  g.addColorStop(0,'rgba(255,205,110,.5)');g.addColorStop(1,'rgba(255,205,110,0)');
+  ctx.fillStyle=g;ctx.fillRect(cx-95,cy-95,190,190);
+  ctx.font='19px serif';ctx.textAlign='center';ctx.fillText('🧭',cx,cy+7);
+  ctx.fillStyle='#fff3d6';ctx.beginPath();ctx.arc(cx+9,cy+8,3.4,0,7);ctx.fill();
+  drawMap();
+}
+function drawMap(){
+  const tw=238/W,th=168/H;mctx.fillStyle='#e8d9b0';mctx.fillRect(0,0,238,168);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){if(!seen.has(x+','+y))continue;
+    mctx.fillStyle=grid[y][x]===1?'#4a3b63':'#f7ecc8';mctx.fillRect(x*tw,y*th,tw,th);}
+  mctx.strokeStyle='rgba(90,60,160,.8)';mctx.lineWidth=1.6;mctx.beginPath();
+  trail.forEach(([x,y],i)=>{i?mctx.lineTo((x+.5)*tw,(y+.5)*th):mctx.moveTo((x+.5)*tw,(y+.5)*th)});mctx.stroke();
+  for(const s of stars)if(!s.got&&seen.has(s.x+','+s.y)){mctx.fillStyle='#e08a00';mctx.font='9px serif';mctx.fillText('★',(s.x+.5)*tw-3,(s.y+.5)*th+3);}
+  if(seen.has(ex+','+ey)){mctx.fillStyle='#b8860b';mctx.fillRect(ex*tw,ey*th,tw,th);}
+  mctx.fillStyle='#c0392b';mctx.beginPath();mctx.arc((px+.5)*tw,(py+.5)*th,3.4,0,7);mctx.fill();
+  mctx.strokeStyle='#8a6d3b';mctx.strokeRect(.5,.5,237,167);
+}
+setInterval(()=>{if(playing&&!over){elapsed=performance.now()-t0;hud();draw();}},250);
+const KEYS={arrowup:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0]};
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(KEYS[k]){e.preventDefault();move(...KEYS[k]);}
+  else if(k==='h')hint();else if(k==='r'){gen(seed);playing=true;hide();}
+  else if(k==='m')toggleSound();});
+cv.addEventListener('click',e=>{if(!playing||over)return;const r=cv.getBoundingClientRect();
+  const x=Math.floor((e.clientX-r.left)/r.width*W),y=Math.floor((e.clientY-r.top)/r.height*H);
+  if(!seen.has(x+','+y)||grid[y][x]===1)return;
+  const path=bfs(px,py,x,y).slice(1);let i=0;
+  const iv=setInterval(()=>{if(i>=path.length||over){clearInterval(iv);return}
+    const[a,b]=path[i++];move(a-px,b-py);},70);});
+function toggleSound(){sound=!sound;$('soundBtn').textContent='Sound: '+(sound?'on':'off');}
+$('soundBtn').onclick=toggleSound;$('hintBtn').onclick=hint;
+$('newBtn').onclick=()=>{seed=(Math.random()*100000)|0;level=1;score=0;gen(seed);playing=true;hide();msg('A fresh sheet of parchment. Seed '+seed+'.');};
+$('ovBtn').onclick=()=>{hide();playing=true;t0=performance.now();beep(660,.15);msg('Lamplight spills into the first corridor. The map begins to ink itself.');};
+// screenshot / demo states: ?shot=play|map|win&seed=N
+const q=new URLSearchParams(location.search);
+if(q.get('seed'))seed=+q.get('seed');
+gen(seed);
+if(q.get('shot')){hide();playing=true;
+  const path=bfs(px,py,ex,ey);const n=q.get('shot')==='win'?path.length-1:Math.min(q.get('shot')==='hint'?38:78,path.length-1);
+  for(let i=1;i<=n;i++){const[a,b]=path[i];px=a;py=b;steps++;trail.push([a,b]);reveal();
+    const st=stars.find(s=>!s.got&&s.x===a&&s.y===b);if(st)st.got=true;}
+  if(q.get('shot')!=='start'){stars.forEach((s,i)=>{if(i<2)s.got=true;seen.add(s.x+','+s.y)});oil=74;elapsed=83000;}
+  if(q.get('shot')==='win'){stars.forEach(s=>s.got=true);px=ex;py=ey;reveal();
+    show('The map is complete ✦','Level 1 charted in 1:23 with '+steps+' steps and 74 oil to spare.<br><b>Score: 1,642</b><br>The next maze is larger in spirit, if not in tiles.','Chart level 2');}
+  if(q.get('shot')==='hint')hintPath=bfs(px,py,stars.find(s=>!s.got)?.x??ex,stars.find(s=>!s.got)?.y??ey).slice(1,14);
+  msg(q.get('shot')==='win'?'The golden gate swings wide.':q.get('shot')==='hint'?'A thread of lamplight points toward the nearest star. (−10 oil)':'The parchment is filling in beautifully, corridor by corridor.');
+  draw();hud();}
+</script></body></html>
